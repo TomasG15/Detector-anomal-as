@@ -13,8 +13,13 @@ st.caption(
     "La misma decisión lógica, evaluada de forma ingenua vs. vectorizada."
 )
 
-tab1, tab2, tab3 = st.tabs(
-    ["🔎 Simulación de alarma", "📈 Notación Big-O", "⚡ Benchmark en vivo"]
+tab1, tab2, tab3, tab4 = st.tabs(
+    [
+        "🔎 Simulación de alarma",
+        "📈 Notación Big-O",
+        "⚡ Benchmark en vivo",
+        "🧩 Reto: tercera proposición",
+    ]
 )
 
 
@@ -28,6 +33,16 @@ def generar_datos(n, seed=42):
     return temperaturas, humedades
 
 
+def generar_datos_con_dia(n, seed=42):
+    """Como generar_datos, pero añade un booleano 'es_fin_de_semana' por lectura."""
+    temperaturas, humedades = generar_datos(n, seed)
+    rng = np.random.default_rng(seed + 1)  # semilla distinta para el día
+    # 0=lunes ... 6=domingo -> fin de semana si es 5 o 6
+    dias = rng.integers(0, 7, n)
+    es_fin_de_semana = (dias == 5) | (dias == 6)
+    return temperaturas, humedades, es_fin_de_semana
+
+
 def alarma_logica_loop(temperaturas, humedades, temp_umbral, hum_umbral):
     resultados = []
     for temp, hum in zip(temperaturas, humedades):
@@ -37,6 +52,26 @@ def alarma_logica_loop(temperaturas, humedades, temp_umbral, hum_umbral):
 
 def alarma_logica_vectorizada(temperaturas, humedades, temp_umbral, hum_umbral):
     return (temperaturas > temp_umbral) & (humedades < hum_umbral)
+
+
+# --- Reto: P AND Q AND (NOT R) ---
+def alarma_loop_v2(temperaturas, humedades, es_fin_de_semana,
+                   temp_umbral, hum_umbral):
+    resultados = []
+    for temp, hum, fin_semana in zip(temperaturas, humedades, es_fin_de_semana):
+        P = temp > temp_umbral
+        Q = hum < hum_umbral
+        R = fin_semana
+        resultados.append(P and Q and (not R))
+    return np.array(resultados)
+
+
+def alarma_vectorizada_v2(temperaturas, humedades, es_fin_de_semana,
+                          temp_umbral, hum_umbral):
+    P = temperaturas > temp_umbral
+    Q = humedades < hum_umbral
+    R = es_fin_de_semana
+    return P & Q & (~R)  # AND y NOT elemento a elemento
 
 
 # ---------------------------------------------------------------------------
@@ -182,3 +217,111 @@ with tab3:
         st.pyplot(fig3)
     else:
         st.caption("Ajusta los parámetros y presiona **Ejecutar benchmark** para ver el resultado.")
+
+
+# ---------------------------------------------------------------------------
+# Tab 4: Reto — tercera proposición  P AND Q AND (NOT R)
+# ---------------------------------------------------------------------------
+with tab4:
+    st.subheader("Tercera proposición: NOT (es fin de semana)")
+    st.write(
+        "Ahora la alarma dispara SI *(temperatura > umbral)* **Y** *(humedad < umbral)* "
+        "**Y NO** *(es fin de semana)*. La misma lógica proposicional "
+        "**P ∧ Q ∧ ¬R**, evaluada con loop y vectorizada."
+    )
+
+    col_cfg4, col_res4 = st.columns([1, 2])
+
+    with col_cfg4:
+        temp_umbral_r = st.slider("Umbral temperatura (°C)", 15, 40, 30, key="temp_reto")
+        hum_umbral_r = st.slider("Umbral humedad (%)", 20, 80, 40, key="hum_reto")
+        n_reto = st.select_slider(
+            "Tamaño de datos (n)",
+            options=[1_000, 10_000, 100_000, 500_000, 1_000_000],
+            value=1_000_000,
+        )
+
+    temps_r, hums_r, finde_r = generar_datos_con_dia(n_reto)
+
+    # Resultado lógico (vectorizado, barato) para mostrar cuántas alarmas hay
+    alarmas_r = alarma_vectorizada_v2(
+        temps_r, hums_r, finde_r, temp_umbral_r, hum_umbral_r
+    )
+    # ¿Cuántas se habrían disparado si ignoráramos el fin de semana?
+    sin_regla_finde = alarma_logica_vectorizada(
+        temps_r, hums_r, temp_umbral_r, hum_umbral_r
+    )
+    suprimidas = int(sin_regla_finde.sum() - alarmas_r.sum())
+
+    with col_cfg4:
+        st.metric("Alarmas detectadas", f"{alarmas_r.sum():,} / {n_reto:,}")
+        st.caption(
+            f"{suprimidas:,} alarmas quedaron suprimidas por caer en fin de semana."
+        )
+
+    with col_res4:
+        st.markdown(
+            "**Preguntas del reto**\n\n"
+            "1. **¿Está implementado en ambas versiones?** Sí — `alarma_loop_v2` "
+            "y `alarma_vectorizada_v2`. La diferencia clave de sintaxis: en NumPy "
+            "el NOT se escribe `~R` (elemento a elemento), no `not R`.\n\n"
+            "2. **¿Cambia la Big-O?** No. Sigue siendo **O(n)**. Añadir una tercera "
+            "proposición es solo trabajo *constante* por dato (una comparación y un "
+            "NOT más). Big-O ignora las constantes: pasar de 2 a 3 operaciones por "
+            "elemento no cambia cómo crece el algoritmo respecto a `n`. Recorres los "
+            "datos una sola vez → lineal.\n\n"
+            "3. **¿Se mantiene la ventaja de NumPy?** Sí, y con `n = 1,000,000` se "
+            "nota aún más. Corre el benchmark abajo para verlo."
+        )
+
+    st.divider()
+
+    if st.button("▶️ Ejecutar benchmark del reto", type="primary", key="bench_reto"):
+        # Verificación: ambas versiones deben coincidir exactamente
+        temps_v, hums_v, finde_v = generar_datos_con_dia(10_000)
+        r_loop = alarma_loop_v2(temps_v, hums_v, finde_v, temp_umbral_r, hum_umbral_r)
+        r_vec = alarma_vectorizada_v2(temps_v, hums_v, finde_v, temp_umbral_r, hum_umbral_r)
+        coinciden = np.array_equal(r_loop, r_vec)
+        if coinciden:
+            st.success("✅ Verificado: loop y vectorizado dan exactamente el mismo resultado.")
+        else:
+            st.error("❌ Los resultados NO coinciden — revisa la lógica.")
+
+        repeticiones_loop = 1
+        repeticiones_vec = 20
+
+        inicio = time.perf_counter()
+        for _ in range(repeticiones_loop):
+            alarma_loop_v2(temps_r, hums_r, finde_r, temp_umbral_r, hum_umbral_r)
+        t_loop = (time.perf_counter() - inicio) / repeticiones_loop
+
+        inicio = time.perf_counter()
+        for _ in range(repeticiones_vec):
+            alarma_vectorizada_v2(temps_r, hums_r, finde_r, temp_umbral_r, hum_umbral_r)
+        t_vec = (time.perf_counter() - inicio) / repeticiones_vec
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Tiempo con loop", f"{t_loop*1000:.3f} ms")
+        c2.metric("Tiempo con NumPy", f"{t_vec*1000:.3f} ms")
+        if t_vec > 0:
+            c3.metric("NumPy es más rápido por", f"{t_loop/t_vec:,.0f}x")
+        else:
+            c3.metric("NumPy es más rápido por", "demasiado rápido para medir")
+
+        st.caption(
+            f"n = {n_reto:,}. Loop promediado sobre {repeticiones_loop} corrida(s); "
+            f"NumPy sobre {repeticiones_vec} corridas."
+        )
+
+        fig4, ax4 = plt.subplots(figsize=(5, 3.5))
+        ax4.bar(["Loop (Python)", "NumPy (vectorizado)"],
+                [t_loop * 1000, t_vec * 1000],
+                color=["indianred", "seagreen"])
+        ax4.set_ylabel("Tiempo (milisegundos)")
+        ax4.grid(alpha=0.3, axis="y")
+        st.pyplot(fig4)
+    else:
+        st.caption(
+            "Presiona **Ejecutar benchmark del reto** para verificar que ambas "
+            "versiones coinciden y medir los tiempos con la tercera proposición."
+        )
